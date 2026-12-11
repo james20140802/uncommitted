@@ -308,3 +308,102 @@ describe("activity-summary memory noise filter (UNC-302)", () => {
     expect(summary.unfinishedThreads).toContain("exec 버그");
   });
 });
+
+describe("recurringThreads on a past targetDate (UNC-311)", () => {
+  // 재현 데이터 모양: 2026-10-24를 2026-11-12에 다시 생성. 저장 스레드는 그 뒤
+  // 2026-11-06까지 등장해 누적 7회가 됐다.
+  function backfillInput(): ActivitySummaryInput {
+    return {
+      targetDate: "2026-10-24",
+      generatedAt: "2026-11-12T07:00:00.000Z",
+      gitEvents: [],
+      manualNotes: []
+    };
+  }
+
+  const seenAfterTarget = thread({
+    id: "bug:later",
+    note: "kept happening after the target date",
+    firstSeen: "2026-10-20T10:00:00.000Z",
+    lastSeen: "2026-11-06T10:00:00.000Z",
+    occurrenceCount: 7
+  });
+
+  it("drops a recurring thread whose lastSeenDate is after the target date", () => {
+    const summary = buildActivitySummary({
+      ...backfillInput(),
+      memoryThreads: [seenAfterTarget]
+    });
+
+    expect(summary.recurringThreads ?? []).toEqual([]);
+  });
+
+  it("never carries an occurrenceCount that includes appearances after the target date", () => {
+    const summary = buildActivitySummary({
+      ...backfillInput(),
+      memoryThreads: [seenAfterTarget]
+    });
+
+    expect(
+      (summary.recurringThreads ?? []).some((entry) => entry.occurrenceCount === 7)
+    ).toBe(false);
+    // 주제는 평탄화 슬롯에 남는다 — 숫자 사실만 빠진다.
+    expect(summary.unfinishedThreads).toContain("kept happening after the target date");
+  });
+
+  it("drops a recurring thread first seen after the target date", () => {
+    const summary = buildActivitySummary({
+      ...backfillInput(),
+      memoryThreads: [
+        thread({
+          id: "bug:new",
+          note: "did not exist yet",
+          firstSeen: "2026-10-30T10:00:00.000Z",
+          lastSeen: "2026-11-05T10:00:00.000Z",
+          occurrenceCount: 3
+        })
+      ]
+    });
+
+    expect(summary.recurringThreads ?? []).toEqual([]);
+  });
+
+  it("keeps a recurring thread whose last appearance is on or before the target date", () => {
+    const summary = buildActivitySummary({
+      ...backfillInput(),
+      memoryThreads: [
+        seenAfterTarget,
+        thread({
+          id: "bug:before",
+          note: "settled before the target date",
+          firstSeen: "2026-10-18T10:00:00.000Z",
+          lastSeen: "2026-10-24T10:00:00.000Z",
+          occurrenceCount: 4
+        })
+      ]
+    });
+
+    expect(summary.recurringThreads).toEqual([
+      {
+        note: "settled before the target date",
+        occurrenceCount: 4,
+        lastSeenDate: "2026-10-24"
+      }
+    ]);
+  });
+
+  it("leaves generate-today recurring threads unchanged (regression)", () => {
+    const summary = buildActivitySummary({
+      ...baseInput(),
+      memoryThreads: [
+        thread({ id: "r1", note: "r1", occurrenceCount: 5, lastSeen: "2026-07-15T09:00:00.000Z" }),
+        thread({ id: "r2", note: "r2", occurrenceCount: 2, lastSeen: "2026-07-14T00:00:00.000Z" })
+      ]
+    });
+
+    expect(summary.recurringThreads).toEqual([
+      { note: "r1", occurrenceCount: 5, lastSeenDate: "2026-07-15" },
+      { note: "r2", occurrenceCount: 2, lastSeenDate: "2026-07-14" }
+    ]);
+  });
+});
