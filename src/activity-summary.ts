@@ -331,7 +331,8 @@ export function buildActivitySummary(
 
   const { unfinishedThreadNotes, jokeNotes, recurringThreads } = selectTopMemoryThreads(
     input.memoryThreads,
-    new Date(input.generatedAt)
+    new Date(input.generatedAt),
+    input.targetDate
   );
   const possibleJokes = [
     ...buildPossibleJokes(activityLevel),
@@ -608,10 +609,17 @@ function buildUncertaintyNotes(
  * recency-ranked scan (no re-sort) also picks out
  * up to `RECURRING_THREAD_MAX` threads with `occurrenceCount >=
  * RECURRING_THREAD_MIN_OCCURRENCES` for `recurringThreads` (UNC-229 / T3).
+ *
+ * UNC-311: on a past `targetDate`, a thread first or last seen after that
+ * date is skipped for `recurringThreads`. Stored threads keep no per-day
+ * history, so its count and last-seen date as of `targetDate` cannot be
+ * reconstructed; rather than invent them, the thread stays only in the
+ * flattened note slots.
  */
 function selectTopMemoryThreads(
   memoryThreads: MemoryThread[] | undefined,
-  now: Date
+  now: Date,
+  targetDate: string
 ): {
   unfinishedThreadNotes: string[];
   jokeNotes: string[];
@@ -644,7 +652,8 @@ function selectTopMemoryThreads(
 
     if (
       recurringThreads.length < RECURRING_THREAD_MAX &&
-      occurrenceCount >= RECURRING_THREAD_MIN_OCCURRENCES
+      occurrenceCount >= RECURRING_THREAD_MIN_OCCURRENCES &&
+      isKnownAsOf(thread, targetDate)
     ) {
       recurringThreads.push({
         // note는 unfinishedThreadNotes/jokeNotes와 같은 출처다 —
@@ -657,6 +666,19 @@ function selectTopMemoryThreads(
   }
 
   return { unfinishedThreadNotes, jokeNotes, recurringThreads };
+}
+
+/**
+ * UNC-311: true when the thread's stored `occurrenceCount`/`lastSeen` are
+ * still the facts as of `targetDate` — i.e. it was neither created nor seen
+ * again after that local date. `generate today` always passes, since
+ * reflection never stamps a date later than the run time.
+ */
+function isKnownAsOf(thread: MemoryThread, targetDate: string): boolean {
+  return (
+    localDateOf(thread.firstSeen) <= targetDate &&
+    localDateOf(thread.lastSeen) <= targetDate
+  );
 }
 
 // UNC-288: active days get no code-authored jokes. Fixed lines keyed on
